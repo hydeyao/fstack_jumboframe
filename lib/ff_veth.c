@@ -840,6 +840,12 @@ ff_veth_setup_interface(struct ff_veth_softc *sc, struct ff_port_cfg *cfg)
     ifp->if_qflush = ff_veth_qflush;
     ether_ifattach(ifp, sc->mac);
 
+    if (ff_global_cfg.dpdk.jumbo_mtu > 0) {
+        ifp->if_mtu = ff_global_cfg.dpdk.jumbo_mtu;
+    } else {
+        ifp->if_mtu = ETHERMTU;
+    }
+
     if (cfg->hw_features.rx_csum) {
         ifp->if_capabilities |= IFCAP_RXCSUM;
     }

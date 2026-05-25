@@ -280,6 +280,10 @@ struct ff_config {
         int tso;
         int tx_csum_offoad_skip;
         int vlan_strip;
+        /* Jumbo frame support. 0 = disabled (use ETHERMTU=1500). */
+        uint16_t jumbo_mtu;
+        /* Per-mbuf data room size. 0 = RTE_MBUF_DEFAULT_BUF_SIZE. */
+        uint32_t mbuf_size;
         int nb_vlan_filter;
         uint16_t vlan_filter_id[DPDK_MAX_VLAN_FILTER];
         int symmetric_rss;

@@ -131,6 +131,9 @@ static uint16_t rss_reta_size[RTE_MAX_ETHPORTS];
 
 #define BOND_DRIVER_NAME    "net_bonding"
 
+/* Ethernet overhead: dst+src MAC + ethertype + CRC. VLAN handled separately. */
+#define FF_ETHER_OVERHEAD (RTE_ETHER_HDR_LEN + RTE_ETHER_CRC_LEN)
+
 static inline int send_single_packet(struct rte_mbuf *m, uint8_t port);
 
 struct ff_msg_ring {
@@ -368,10 +371,24 @@ init_mem_pool(void)
 
         if (rte_eal_process_type() == RTE_PROC_PRIMARY) {
             snprintf(s, sizeof(s), "mbuf_pool_%d", socketid);
+            /*
+             * Choose mbuf data room.
+             * If user explicitly set mbuf_size, use it; otherwise if jumbo is
+             * enabled, auto-size to (jumbo_mtu + overhead + headroom) rounded
+             * up to 64; otherwise fall back to RTE_MBUF_DEFAULT_BUF_SIZE.
+             */
+            uint16_t mbuf_data_size = RTE_MBUF_DEFAULT_BUF_SIZE;
+            if (ff_global_cfg.dpdk.mbuf_size > 0) {
+                mbuf_data_size = (uint16_t)ff_global_cfg.dpdk.mbuf_size;
+            } else if (ff_global_cfg.dpdk.jumbo_mtu > 0) {
+                uint32_t need = ff_global_cfg.dpdk.jumbo_mtu + FF_ETHER_OVERHEAD
+                                + RTE_PKTMBUF_HEADROOM;
+                mbuf_data_size = (uint16_t)RTE_ALIGN_CEIL(need, 64);
+            }
+            printf("mbuf pool socket %d, data room=%u\n", socketid, mbuf_data_size);
             pktmbuf_pool[socketid] =
                 rte_pktmbuf_pool_create(s, nb_mbuf,
-                    MEMPOOL_CACHE_SIZE, 0,
-                    RTE_MBUF_DEFAULT_BUF_SIZE, socketid);
+                    MEMPOOL_CACHE_SIZE, 0, mbuf_data_size, socketid);
         } else {
             snprintf(s, sizeof(s), "mbuf_pool_%d", socketid);
             pktmbuf_pool[socketid] = rte_mempool_lookup(s);
@@ -722,6 +739,30 @@ init_port_start(void)
                 /* Enable HW CRC stripping */
                 port_conf.rxmode.offloads &= ~RTE_ETH_RX_OFFLOAD_KEEP_CRC;
 
+                /*
+                 * Jumbo frame support.
+                 * DPDK 22.11+: set rxmode.mtu (L3 MTU). PMDs compute
+                 * max frame length internally. The explicit
+                 * rte_eth_dev_set_mtu() call below is a safety net.
+                 */
+                if (ff_global_cfg.dpdk.jumbo_mtu > 0) {
+                    uint16_t want_mtu = ff_global_cfg.dpdk.jumbo_mtu;
+
+                    if (dev_info.max_mtu && want_mtu > dev_info.max_mtu) {
+                        rte_exit(EXIT_FAILURE,
+                            "port %u: requested jumbo_mtu %u > NIC max_mtu %u\n",
+                            port_id, want_mtu, dev_info.max_mtu);
+                    }
+                    if (dev_info.min_mtu && want_mtu < dev_info.min_mtu) {
+                        rte_exit(EXIT_FAILURE,
+                            "port %u: requested jumbo_mtu %u < NIC min_mtu %u\n",
+                            port_id, want_mtu, dev_info.min_mtu);
+                    }
+
+                    port_conf.rxmode.mtu = want_mtu;
+                    printf("port %u: jumbo enabled, MTU=%u\n", port_id, want_mtu);
+                }
+
                 /* FIXME: Enable TCP LRO ?*/
                 #if 0
                 if (dev_info.rx_offload_capa & DEV_RX_OFFLOAD_TCP_LRO) {
@@ -843,6 +884,20 @@ init_port_start(void)
                 for (x=0; x<count; x++) {
                     ff_log(FF_LOG_INFO, FF_LOGTYPE_FSTACK_LIB, "Port %u, %s's slave port[%u]\n", port_id,
                             ff_global_cfg.dpdk.bond_cfgs->name, slaves[x]);
+                }
+            }
+
+            /*
+             * Some PMDs (or in some queue-setup orderings) ignore rxmode.mtu
+             * passed at configure() time, so set MTU explicitly here too.
+             * Must be called BEFORE rte_eth_dev_start().
+             */
+            if (ff_global_cfg.dpdk.jumbo_mtu > 0) {
+                ret = rte_eth_dev_set_mtu(port_id, ff_global_cfg.dpdk.jumbo_mtu);
+                if (ret < 0) {
+                    printf("WARNING: rte_eth_dev_set_mtu(port=%u, mtu=%u) failed: %s\n",
+                        port_id, ff_global_cfg.dpdk.jumbo_mtu,
+                        rte_strerror(-ret));
                 }
             }
 

@@ -978,6 +978,10 @@ ini_parse_handler(void* user, const char* section, const char* name,
         pconfig->dpdk.tx_csum_offoad_skip = atoi(value);
     } else if (MATCH("dpdk", "vlan_strip")) {
         pconfig->dpdk.vlan_strip = atoi(value);
+    } else if (MATCH("dpdk", "jumbo_mtu")) {
+        pconfig->dpdk.jumbo_mtu = (uint16_t)atoi(value);
+    } else if (MATCH("dpdk", "mbuf_size")) {
+        pconfig->dpdk.mbuf_size = (uint32_t)atoi(value);
     } else if (MATCH("dpdk", "vlan_filter")) {
         return parse_vlan_filter_list(pconfig, value);
     } else if (MATCH("dpdk", "idle_sleep")) {
